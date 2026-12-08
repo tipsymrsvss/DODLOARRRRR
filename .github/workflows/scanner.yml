@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: scanner-pro
+        working-directory: scanner-pro-github-ready
     timeout-minutes: 10
 
     steps:
