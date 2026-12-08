@@ -1,0 +1,143 @@
+name: Historical Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Optional space-separated CCXT symbols, e.g. BTC/USDT:USDT ETH/USDT:USDT"
+        required: false
+        type: string
+        default: ""
+      top:
+        description: "Top liquid markets to test when symbols is empty"
+        required: true
+        type: number
+        default: 10
+      days:
+        description: "Historical period in days"
+        required: true
+        type: number
+        default: 365
+      capital:
+        description: "Starting simulated capital"
+        required: true
+        type: number
+        default: 1000
+      risk:
+        description: "Equity risk fraction per trade (0.01 = 1%)"
+        required: true
+        type: string
+        default: "0.01"
+      fee:
+        description: "Taker fee per side (0.0006 = 0.06%)"
+        required: true
+        type: string
+        default: "0.0006"
+      slippage:
+        description: "Adverse slippage per fill (0.0002 = 0.02%)"
+        required: true
+        type: string
+        default: "0.0002"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    name: Run historical backtest
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run backtest
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+          TOP: ${{ inputs.top }}
+          DAYS: ${{ inputs.days }}
+          CAPITAL: ${{ inputs.capital }}
+          RISK: ${{ inputs.risk }}
+          FEE: ${{ inputs.fee }}
+          SLIPPAGE: ${{ inputs.slippage }}
+        run: |
+          if [[ -n "$SYMBOLS" ]]; then
+            read -r -a symbol_array <<< "$SYMBOLS"
+            python backtest.py --symbols "${symbol_array[@]}" \
+              --days "$DAYS" --capital "$CAPITAL" --risk "$RISK" \
+              --fee "$FEE" --slippage "$SLIPPAGE"
+          else
+            python backtest.py --top "$TOP" --days "$DAYS" \
+              --capital "$CAPITAL" --risk "$RISK" \
+              --fee "$FEE" --slippage "$SLIPPAGE"
+          fi
+
+      - name: Upload backtest reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-reports
+          path: |
+            backtest_results_trades.csv
+            backtest_results_summary.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Send backtest summary to Telegram
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DAYS: ${{ inputs.days }}
+          CAPITAL: ${{ inputs.capital }}
+          SYMBOLS: ${{ inputs.symbols }}
+          TOP: ${{ inputs.top }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not token or not chat_id:
+              raise SystemExit("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID GitHub secret")
+          path = "backtest_results_summary.json"
+          if not os.path.isfile(path):
+              raise SystemExit(f"Backtest summary not found: {path}")
+          with open(path, encoding="utf-8") as f:
+              d = json.load(f)
+          def val(k, default="N/A"):
+              x = d.get(k, default)
+              return f"{x:.2f}" if isinstance(x, float) else str(x)
+          market_scope = os.environ.get("SYMBOLS") or f"Top {os.environ.get('TOP')} liquid markets"
+          lines = [
+              "📊 <b>Historical Backtest finished</b>",
+              f"Markets: <code>{market_scope}</code>",
+              f"Period: <code>{os.environ.get('DAYS')} days</code>",
+              f"Trades: <code>{val('trades')}</code> | Wins: <code>{val('wins')}</code> | Losses: <code>{val('losses')}</code>",
+              f"Win rate: <code>{val('win_rate_pct')}%</code>",
+              f"Net return: <code>{val('net_return_pct')}%</code>",
+              f"Profit factor: <code>{val('profit_factor')}</code>",
+              f"Max drawdown: <code>{val('max_drawdown_pct')}%</code>",
+              f"Average R: <code>{val('average_r')}</code>",
+              f"Starting capital: <code>{os.environ.get('CAPITAL')}</code>",
+              "CSV and JSON details are available in the GitHub Actions artifact."
+          ]
+          payload = urllib.parse.urlencode({"chat_id": chat_id, "text": "\n".join(lines), "parse_mode": "HTML"}).encode()
+          req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=payload)
+          with urllib.request.urlopen(req, timeout=20) as r:
+              result = json.loads(r.read())
+          if not result.get("ok"):
+              raise SystemExit("Telegram API did not confirm message delivery")
+          print("Backtest summary delivered to Telegram")
+          PY
