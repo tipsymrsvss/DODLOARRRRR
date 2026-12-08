@@ -1,9 +1,10 @@
+
 exchange:
   id: kucoinfutures
   quote: USDT
   only_swap: true
   min_quote_volume_24h: 1500000
-  max_symbols: null  # No top-N cap: scan every eligible active USDT perpetual.
+  max_symbols: null
   blacklist: []
   concurrency: 4
   delay_sec: 0.15
@@ -19,29 +20,33 @@ scanner:
   send_heartbeat: true
   log_errors_to_telegram: true
   strategies:
-    - name: htf_ema_rsi_atr_v2
+    - name: htf_ema_rsi_atr_v3
       params:
         fast_ema: 9
         slow_ema: 21
         trend_ema: 100
         htf_ema_period: 50
         rsi_period: 14
-        rsi_long_min: 50.0
-        rsi_long_max: 70.0
-        rsi_short_min: 30.0
-        rsi_short_max: 50.0
-        vol_period: 20
-        vol_mult: 1.4
+        rsi_long_min: 52.0
+        rsi_long_max: 68.0
+        rsi_short_min: 32.0
+        rsi_short_max: 48.0
         atr_period: 14
-        sl_atr_mult: 1.5
-        tp_atr_mult: 3.0
-        min_atr_pct: 0.18
-        max_body_atr_mult: 2.0
-        max_ext_atr_mult: 2.2
-        lookback_swings: 10
-        require_trend_slope: true
-        min_close_location: 0.65
-        max_vol_ratio: 5.0
+        adx_period: 14
+        min_adx: 20.0
+        min_di_gap: 3.0
+        vol_period: 20
+        min_vol_ratio: 1.2
+        max_vol_ratio: 3.5
+        min_atr_pct: 0.12
+        max_body_atr_mult: 1.5
+        max_ext_atr_mult: 1.5
+        lookback_swings: 8
+        min_close_location: 0.70
+        breakout_buffer_atr: 0.05
+        min_stop_atr: 1.25
+        max_stop_atr: 2.5
+        target_rr: 2.2
 
 alerts:
   - name: console
