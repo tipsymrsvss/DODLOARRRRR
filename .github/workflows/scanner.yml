@@ -1,0 +1,59 @@
+name: Crypto Market Scanner
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crypto-market-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan markets
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scanner-pro
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: python scanner.py
+
+      - name: Persist signal state
+        if: always() && success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add seen_signals.json
+          if git diff --cached --quiet; then
+            echo "No signal-state changes to commit."
+          else
+            git commit -m "chore: update scanner signal state [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
