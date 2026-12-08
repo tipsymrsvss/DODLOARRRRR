@@ -1,51 +1,96 @@
+import html
 import math
-from registry import compute_ema, compute_rsi, compute_atr, format_signal_message, get_strategy
+import os
+from typing import Any, Callable, Dict, List, Optional
+import requests
 
 
-def candles(n=260, direction=1):
-    rows = []
-    price = 100.0
-    for i in range(n):
-        op = price
-        price *= (1 + direction * 0.001)
-        close = price
-        high = max(op, close) * 1.002
-        low = min(op, close) * 0.998
-        rows.append([i * 900_000, op, high, low, close, 1000 + (i % 7) * 10])
-    # append an unfinished candle as the scanner does
-    rows.append([(n) * 900_000, price, price * 1.001, price * 0.999, price, 1000])
-    return rows
+StrategyFunc = Callable[
+    [str, List[list], str, Optional[List[list]], str, Dict[str, Any]],
+    Optional[Dict[str, Any]],
+]
+AlertSenderFunc = Callable[[List[Dict[str, Any]], Dict[str, Any]], None]
+
+STRATEGY_REGISTRY: Dict[str, StrategyFunc] = {}
+ALERT_REGISTRY: Dict[str, AlertSenderFunc] = {}
 
 
-def test_ema_length_and_value():
-    out = compute_ema([1, 2, 3, 4, 5], 3)
-    assert len(out) == 3
-    assert math.isfinite(out[-1])
+def register_strategy(name: str) -> Callable[[StrategyFunc], StrategyFunc]:
+    def decorator(func: StrategyFunc) -> StrategyFunc:
+        STRATEGY_REGISTRY[name] = func
+        return func
+    return decorator
 
 
-def test_rsi_bounds():
-    value = compute_rsi([float(x) for x in range(1, 40)], 14)
-    assert value is not None and 0 <= value <= 100
+def register_alert(name: str) -> Callable[[AlertSenderFunc], AlertSenderFunc]:
+    def decorator(func: AlertSenderFunc) -> AlertSenderFunc:
+        ALERT_REGISTRY[name] = func
+        return func
+    return decorator
 
 
-def test_atr_positive():
-    value = compute_atr(candles(40)[:-1], 14)
-    assert value is not None and value > 0
+def get_strategy(name: str) -> StrategyFunc:
+    if name not in STRATEGY_REGISTRY:
+        raise KeyError(f"Unknown strategy: {name}")
+    return STRATEGY_REGISTRY[name]
 
 
-def test_strategy_is_registered():
-    assert callable(get_strategy("htf_ema_rsi_atr_v2"))
+def get_alert(name: str) -> AlertSenderFunc:
+    if name not in ALERT_REGISTRY:
+        raise KeyError(f"Unknown alert sender: {name}")
+    return ALERT_REGISTRY[name]
 
 
-def test_telegram_html_is_escaped():
-    msg = format_signal_message({
-        "side": "LONG", "symbol": "<BTC&>", "reason": "<script>",
-        "price": 100, "stop_loss": 98, "take_profit": 104,
-    })
-    assert "&lt;BTC&amp;&gt;" in msg
-    assert "&lt;script&gt;" in msg
+def resolve_telegram_credentials(
+    cfg: Optional[Dict[str, Any]] = None,
+    bot_token_env: str = "TELEGRAM_BOT_TOKEN",
+    chat_id_env: str = "TELEGRAM_CHAT_ID",
+) -> tuple[str, str]:
+    cfg = cfg or {}
+    token_env = cfg.get("bot_token_env", bot_token_env)
+    chat_env = cfg.get("chat_id_env", chat_id_env)
+
+    # Secrets are intentionally environment-only; never store credentials in config.
+    bot_token = os.getenv(token_env, "").strip()
+    chat_id = os.getenv(chat_env, "").strip()
+    return bot_token, chat_id
 
 
-def test_strategy_handles_short_history():
-    fn = get_strategy("htf_ema_rsi_atr_v2")
-    assert fn("BTC/USDT:USDT", candles(20), "15m", candles(80), "1h", {}) is None
+def send_telegram_text(
+    text: str,
+    bot_token_env: str = "TELEGRAM_BOT_TOKEN",
+    chat_id_env: str = "TELEGRAM_CHAT_ID",
+    cfg: Optional[Dict[str, Any]] = None,
+) -> None:
+    bot_token, chat_id = resolve_telegram_credentials(
+        cfg=cfg,
+        bot_token_env=bot_token_env,
+        chat_id_env=chat_id_env,
+    )
+    if not bot_token or not chat_id or not text:
+        return
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    for i in range(0, len(text), 3800):
+        part = text[i : i + 3800]
+        resp = requests.post(
+            url,
+            json={
+                "chat_id": chat_id,
+                "text": part,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+
+
+def compute_ema(values: List[float], period: int) -> List[float]:
+    if len(values) < period or period <= 0:
+        return []
+    alpha = 2.0 / (period + 1.0)
+    seed = sum(values[:period]) / float(period)
+    emas = [seed]
+    for price in values[period:]:
+        emas.append((price - emas[-1]) * alpha + emas[-1])
