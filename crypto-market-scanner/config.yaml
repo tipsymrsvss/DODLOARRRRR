@@ -1,0 +1,53 @@
+exchange:
+  id: kucoinfutures
+  quote: USDT
+  only_swap: true
+  min_quote_volume_24h: 1500000
+  max_symbols: null  # No top-N cap: scan every eligible active USDT perpetual.
+  blacklist: []
+  concurrency: 4
+  delay_sec: 0.15
+  retries: 3
+  retry_delay_sec: 0.6
+
+scanner:
+  timeframe: 15m
+  htf_timeframe: 1h
+  ohlcv_limit: 220
+  htf_limit: 120
+  state_file: seen_signals.json
+  send_heartbeat: true
+  log_errors_to_telegram: true
+  strategies:
+    - name: htf_ema_rsi_atr_v2
+      params:
+        fast_ema: 9
+        slow_ema: 21
+        trend_ema: 100
+        htf_ema_period: 50
+        rsi_period: 14
+        rsi_long_min: 50.0
+        rsi_long_max: 70.0
+        rsi_short_min: 30.0
+        rsi_short_max: 50.0
+        vol_period: 20
+        vol_mult: 1.4
+        atr_period: 14
+        sl_atr_mult: 1.5
+        tp_atr_mult: 3.0
+        min_atr_pct: 0.18
+        max_body_atr_mult: 2.0
+        max_ext_atr_mult: 2.2
+        lookback_swings: 10
+        require_trend_slope: true
+        min_close_location: 0.65
+        max_vol_ratio: 5.0
+
+alerts:
+  - name: console
+    enabled: true
+  - name: telegram
+    enabled: true
+    bot_token_env: TELEGRAM_BOT_TOKEN
+    chat_id_env: TELEGRAM_CHAT_ID
+    batch_messages: true
